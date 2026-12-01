@@ -1,0 +1,6 @@
+{
+  "name": "KHĀLI BUS — Nepal Vehicle Sharing & Ride Matching",
+  "description": "Nepal's vehicle-sharing and return-trip matching platform connecting drivers with empty seats and passengers travelling along the same route.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
