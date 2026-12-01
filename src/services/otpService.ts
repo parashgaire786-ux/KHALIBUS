@@ -78,6 +78,22 @@ async function parseJsonIfPresent<T>(response: Response): Promise<T | null> {
   }
 }
 
+export interface OtpStatusResult {
+  smsGatewayConfigured: boolean;
+  smsProvider: 'sparrow' | 'aakash' | 'firebase_phone';
+}
+
+export async function fetchOtpStatus(): Promise<OtpStatusResult | null> {
+  try {
+    const res = await fetch('/api/otp/status');
+    const data = await parseJsonIfPresent<OtpStatusResult>(res);
+    if (!res.ok || !data) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
 export async function requestPreviewTestOtp(params: {
   uid: string;
   mobileNumber: string;
@@ -181,6 +197,7 @@ export async function sendRealMobileOtp(params: {
   recaptchaCache.set(params.recaptchaContainerId, verifier);
 
   try {
+    await verifier.render();
     const phoneProvider = new PhoneAuthProvider(auth);
     const verificationId = await phoneProvider.verifyPhoneNumber(e164Phone, verifier);
     return {
@@ -198,25 +215,29 @@ export async function sendRealMobileOtp(params: {
     if (code === 'auth/operation-not-allowed') {
       throw new OtpSetupRequiredError(
         'firebase_phone_disabled',
-        'Real SMS OTP requires enabling "Phone" Sign-in in Firebase Console (Authentication → Sign-in method → Phone) or configuring Sparrow/Aakash SMS token.',
+        'Live SMS OTP requires enabling "Phone" Sign-in in Firebase Console (Authentication → Sign-in method → Phone) or configuring Sparrow/Aakash SMS token (SPARROW_SMS_TOKEN / AAKASH_SMS_TOKEN) in Cloudflare Pages / .env.',
       );
     }
     if (code === 'auth/unauthorized-domain') {
       throw new OtpSetupRequiredError(
         'unauthorized_domain',
-        'Add this app domain to Firebase Console → Authentication → Settings → Authorized domains to send real SMS OTP.',
+        'Add this app domain to Firebase Console → Authentication → Settings → Authorized domains to send live SMS OTP.',
       );
     }
     if (code === 'auth/billing-not-enabled' || code === 'auth/quota-exceeded') {
       throw new OtpSetupRequiredError(
         'billing_required',
-        'Firebase SMS quota/billing is required for live SMS, or add a Nepal SMS gateway token (SPARROW_SMS_TOKEN or AAKASH_SMS_TOKEN).',
+        'Firebase SMS requires Blaze plan billing enabled for real Nepal (+977) SMS delivery, OR add SPARROW_SMS_TOKEN / AAKASH_SMS_TOKEN in Cloudflare Pages Environment Variables.',
       );
     }
-    if (code === 'auth/captcha-check-failed') {
+    if (
+      code === 'auth/captcha-check-failed' ||
+      code === 'auth/invalid-app-credential' ||
+      code === 'auth/internal-error'
+    ) {
       throw new OtpSetupRequiredError(
         'captcha_failed',
-        'Phone verification security check failed. Ensure this domain is authorized in Firebase Console.',
+        'Firebase Phone reCAPTCHA verification could not complete on this domain. Verify Authorized Domains & Phone Sign-in in Firebase Console, or configure Sparrow / Aakash SMS token.',
       );
     }
     if (code === 'auth/too-many-requests') {

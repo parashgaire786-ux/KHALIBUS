@@ -295,13 +295,23 @@ export interface PaymentProviderStatus {
   integrationModel: string;
 }
 
+export interface TripContactDoc {
+  tripId: string;
+  driverUid: string;
+  driverPhone: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface BookingDoc {
   id: string;
   tripId: string;
   driverUid: string;
   driverDisplayName: string;
+  driverPhone?: string;
   passengerUid: string;
   passengerDisplayName: string;
+  passengerPhone?: string;
   pickupPoint: string;
   dropoffPoint: string;
   seatsRequested: number;

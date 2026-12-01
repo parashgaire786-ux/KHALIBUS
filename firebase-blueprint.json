@@ -465,8 +465,10 @@
         "tripId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "driverUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "driverDisplayName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "driverPhone": { "type": "string", "minLength": 10, "maxLength": 16 },
         "passengerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "passengerDisplayName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "passengerPhone": { "type": "string", "minLength": 10, "maxLength": 16 },
         "pickupPoint": { "type": "string", "minLength": 2, "maxLength": 100 },
         "dropoffPoint": { "type": "string", "minLength": 2, "maxLength": 100 },
         "seatsRequested": { "type": "integer" },
@@ -515,6 +517,19 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "TripContact": {
+      "title": "TripContact",
+      "description": "Verified-user-only driver contact phone record linked to a posted Trip.",
+      "type": "object",
+      "properties": {
+        "tripId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "driverUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "driverPhone": { "type": "string", "minLength": 10, "maxLength": 16 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tripId", "driverUid", "driverPhone", "createdAt", "updatedAt"]
     },
     "DriverRating": {
       "title": "DriverRating",
@@ -752,6 +767,10 @@
     "/trips/{tripId}": {
       "schema": { "$ref": "#/entities/Trip" },
       "description": "Searchable driver-posted outbound and return journeys without raw driver PII."
+    },
+    "/tripContacts/{tripId}": {
+      "schema": { "$ref": "#/entities/TripContact" },
+      "description": "Authenticated verified-user lookup for a trip driver's phone number; list restricted to admins."
     },
     "/bookings/{bookingId}": {
       "schema": { "$ref": "#/entities/Booking" },

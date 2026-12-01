@@ -1,15 +1,15 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   Award,
   Car,
   CheckCircle2,
-  CreditCard,
   MapPin,
   MessageSquare,
   Minus,
   Navigation,
+  Phone,
   Plus,
   ShieldCheck,
   Star,
@@ -22,7 +22,9 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useVehicleCatalog } from '../../contexts/VehicleCatalogContext';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { createBookingRequest } from '../../services/bookingService';
+import { getTripContactPhone } from '../../services/tripService';
 import type {
+  BookingDoc,
   DriverPublicStatsDoc,
   MatchedTripResult,
   TripDoc,
@@ -31,7 +33,7 @@ import { calculateBookingFinancials } from '../../utils/monetizationAndExpiry';
 import { estimateArrivalTime, formatRideDateBadge } from '../../utils/rideFilters';
 import { NepalCorridorMap } from '../common/NepalCorridorMap';
 
-type BookingStep = 'details' | 'checkout' | 'confirmed';
+type BookingStep = 'details' | 'confirmed';
 
 interface RideDetailsBookingViewProps {
   matched: MatchedTripResult;
@@ -39,6 +41,7 @@ interface RideDetailsBookingViewProps {
   initialDropoff?: string;
   initialSeats?: number;
   driverStats?: DriverPublicStatsDoc | null;
+  existingBooking?: BookingDoc | null;
   needsProfileOnboarding: boolean;
   onBack: () => void;
   onOpenSignIn?: () => void;
@@ -59,6 +62,7 @@ export function RideDetailsBookingView({
   initialDropoff,
   initialSeats = 1,
   driverStats,
+  existingBooking,
   needsProfileOnboarding,
   onBack,
   onOpenSignIn,
@@ -82,6 +86,9 @@ export function RideDetailsBookingView({
     initialDropoff?.trim() || trip.destination,
   );
   const [notesToDriver, setNotesToDriver] = useState('');
+  const [driverPhone, setDriverPhone] = useState<string | null>(
+    existingBooking?.driverPhone ?? null,
+  );
   const [showMap, setShowMap] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -89,6 +96,27 @@ export function RideDetailsBookingView({
     src: string;
     caption: string;
   } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!user) {
+      setDriverPhone(existingBooking?.driverPhone ?? null);
+      return;
+    }
+    void getTripContactPhone(trip.id).then((phone) => {
+      if (!cancelled) {
+        setDriverPhone(phone || existingBooking?.driverPhone || null);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [trip.id, user, existingBooking?.driverPhone]);
+
+  const effectiveDriverPhone = existingBooking?.driverPhone || driverPhone || null;
+  const isAlreadyBooked =
+    existingBooking?.status === 'requested' ||
+    existingBooking?.status === 'confirmed';
 
   const isOwnTrip = user?.uid === trip.driverUid;
 
@@ -130,8 +158,11 @@ export function RideDetailsBookingView({
 
   const formattedDate = formatRideDateBadge(trip.departureDate, language);
 
-  const handleContinueToCheckout = () => {
+  const handleConfirmBooking = async (e: FormEvent, targetTrip: TripDoc) => {
+    e.preventDefault();
+    if (!user || isOwnTrip || isAlreadyBooked) return;
     setSubmitError(null);
+
     if (pickupPoint.trim().length < 2 || dropoffPoint.trim().length < 2) {
       setSubmitError(
         language === 'ne'
@@ -140,15 +171,8 @@ export function RideDetailsBookingView({
       );
       return;
     }
-    setStep('checkout');
-    requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'smooth' }));
-  };
 
-  const handleConfirmBooking = async (e: FormEvent, targetTrip: TripDoc) => {
-    e.preventDefault();
-    if (!user || isOwnTrip) return;
     setSubmitting(true);
-    setSubmitError(null);
 
     const passengerName =
       userAccount?.fullName?.trim() || user.displayName?.trim() || 'Passenger';
@@ -158,6 +182,8 @@ export function RideDetailsBookingView({
         trip: targetTrip,
         passengerUid: user.uid,
         passengerDisplayName: passengerName,
+        passengerPhone: userAccount?.mobileNumber,
+        driverPhone: effectiveDriverPhone ?? undefined,
         pickupPoint,
         dropoffPoint,
         seatsRequested: seatsToRequest,
@@ -208,6 +234,19 @@ export function RideDetailsBookingView({
                     ? ` (${trip.vehicleRegistrationNumber})`
                     : ''}
                 </p>
+                {effectiveDriverPhone && (
+                  <p className="pt-1">
+                    <a
+                      href={`tel:${effectiveDriverPhone}`}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800 hover:bg-emerald-100 tabular-nums"
+                    >
+                      <Phone className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>
+                        {t.rideFlow.driverPhoneLabel}: {effectiveDriverPhone}
+                      </span>
+                    </a>
+                  </p>
+                )}
               </div>
               <div className="sm:text-right tabular-nums shrink-0">
                 <p className="font-display text-xl font-bold text-slate-900">
@@ -281,15 +320,11 @@ export function RideDetailsBookingView({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
-            onClick={() => (step === 'checkout' ? setStep('details') : onBack())}
+            onClick={onBack}
             className="inline-flex items-center gap-2 text-sm font-semibold text-slate-700 hover:text-red-700 transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-            <span>
-              {step === 'checkout'
-                ? t.rideFlow.backToDetailsBtn
-                : t.rideFlow.backToResultsBtn}
-            </span>
+            <span>{t.rideFlow.backToResultsBtn}</span>
           </button>
 
           <p className="text-xs sm:text-sm font-semibold text-slate-600 tabular-nums">
@@ -297,181 +332,8 @@ export function RideDetailsBookingView({
           </p>
         </div>
 
-        {step === 'checkout' ? (
-          /* STEP 2: BlaBlaCar Review & Book Checkout Screen */
-          <form
-            onSubmit={(e) => void handleConfirmBooking(e, trip)}
-            className="max-w-3xl mx-auto space-y-6"
-          >
-            <div className="space-y-1">
-              <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900">
-                {t.rideFlow.checkoutHeading}
-              </h1>
-              <p className="text-sm text-slate-600">{t.rideFlow.checkoutSubheading}</p>
-            </div>
-
-            {/* Journey & Seat Summary Card */}
-            <div className="rounded-2xl bg-white border border-slate-200 p-6 space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
-                <div>
-                  <p className="text-xs font-semibold text-red-700 tabular-nums">
-                    {formattedDate} · {trip.departureTime}
-                  </p>
-                  <p className="font-display text-xl font-bold text-slate-900 mt-0.5">
-                    {pickupPoint} → {dropoffPoint}
-                  </p>
-                </div>
-                <div className="text-right tabular-nums">
-                  <p className="text-xs text-slate-500">{t.hero.seatsToRequestLabel}</p>
-                  <p className="font-display text-lg font-bold text-slate-900">
-                    {seatsToRequest}{' '}
-                    {seatsToRequest === 1
-                      ? t.hero.passengerUnitSingular
-                      : t.hero.passengerUnitPlural}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-3.5">
-                {trip.driverPhotoDataUrl ? (
-                  <img
-                    src={trip.driverPhotoDataUrl}
-                    alt={`${trip.driverDisplayName} — ${
-                      language === 'ne' ? 'चालक फोटो' : 'Driver photo'
-                    }`}
-                    width={44}
-                    height={44}
-                    decoding="async"
-                    className="w-11 h-11 rounded-full object-cover border border-slate-200 shrink-0"
-                  />
-                ) : (
-                  <div className="w-11 h-11 rounded-full bg-slate-900 text-white text-xs font-bold flex items-center justify-center shrink-0">
-                    {getInitials(trip.driverDisplayName)}
-                  </div>
-                )}
-                <div className="min-w-0">
-                  <p className="text-sm font-bold text-slate-900 truncate">
-                    {trip.driverDisplayName}
-                  </p>
-                  <p className="text-xs text-slate-600 truncate">
-                    {trip.vehicleLabel}
-                    {trip.vehicleRegistrationNumber
-                      ? ` · ${trip.vehicleRegistrationNumber}`
-                      : ''}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Optional Note to Driver */}
-            <div className="rounded-2xl bg-white border border-slate-200 p-6 space-y-3">
-              <label
-                htmlFor="checkout-driver-note"
-                className="block font-display text-base font-bold text-slate-900"
-              >
-                {t.rideFlow.messageDriverHeading}
-              </label>
-              <textarea
-                id="checkout-driver-note"
-                rows={3}
-                maxLength={240}
-                value={notesToDriver}
-                onChange={(e) => setNotesToDriver(e.target.value)}
-                placeholder={t.rideFlow.messageDriverPlaceholder}
-                className="w-full p-3.5 text-sm bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-red-600/20 focus:border-red-600"
-              />
-              <div className="flex flex-wrap gap-2">
-                {[t.rideFlow.quickMsg1, t.rideFlow.quickMsg2, t.rideFlow.quickMsg3].map(
-                  (msg) => (
-                    <button
-                      key={msg}
-                      type="button"
-                      onClick={() =>
-                        setNotesToDriver((prev) =>
-                          prev.trim() ? `${prev.trim()} ${msg}` : msg,
-                        )
-                      }
-                      className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
-                    >
-                      + {msg}
-                    </button>
-                  ),
-                )}
-              </div>
-            </div>
-
-            {/* Price & Payment Breakdown */}
-            <div className="rounded-2xl bg-white border border-slate-200 p-6 space-y-4">
-              <h2 className="font-display text-base font-bold text-slate-900">
-                {t.rideFlow.paymentSummaryHeading}
-              </h2>
-
-              <div className="space-y-2 text-sm tabular-nums">
-                <div className="flex items-center justify-between text-slate-700">
-                  <span>
-                    {t.rideFlow.priceBreakdownSeat} ({seatsToRequest} × NPR{' '}
-                    {trip.contributionPerSeatNpr})
-                  </span>
-                  <span className="font-semibold text-slate-900">
-                    NPR {totalSeatFare}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-slate-600">
-                  <span>{t.rideFlow.priceBreakdownFee}</span>
-                  <span>
-                    {financials.platformFeeNpr > 0
-                      ? `NPR ${financials.platformFeeNpr}`
-                      : t.rideFlow.freePromoLabel}
-                  </span>
-                </div>
-                <div className="pt-3 border-t border-slate-200 flex items-center justify-between text-base font-bold text-slate-900">
-                  <span>{t.rideFlow.priceBreakdownTotal}</span>
-                  <span className="text-xl text-red-700">NPR {totalSeatFare}</span>
-                </div>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-start gap-2.5 text-xs text-slate-600">
-                <CreditCard
-                  className="w-4 h-4 text-red-700 shrink-0 mt-0.5"
-                  aria-hidden="true"
-                />
-                <span>{t.rideFlow.paymentHowItWorks}</span>
-              </div>
-            </div>
-
-            {submitError && (
-              <div
-                role="alert"
-                className="p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-900"
-              >
-                {submitError}
-              </div>
-            )}
-
-            <div className="flex items-center justify-end gap-3">
-              <button
-                type="button"
-                onClick={() => setStep('details')}
-                className="px-5 py-3.5 rounded-xl bg-white border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-              >
-                {t.hero.closeRequestBtn}
-              </button>
-              <button
-                type="submit"
-                disabled={submitting}
-                className="inline-flex items-center gap-2 px-7 py-3.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold shadow-sm disabled:opacity-60 transition-colors cursor-pointer"
-              >
-                <span>
-                  {submitting
-                    ? t.rideFlow.submittingBookBtn
-                    : t.rideFlow.confirmBookBtn}
-                </span>
-                <ArrowRight className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </div>
-          </form>
-        ) : (
-          /* STEP 1: BlaBlaCar Ride Details + Sticky Right Booking Panel */
+        {/* Single-View Ride Details + Direct 1-Click Booking Panel */}
+        {(
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             {/* Left Main Column */}
             <div className="lg:col-span-7 space-y-5">
@@ -744,6 +606,24 @@ export function RideDetailsBookingView({
                   )}
                 </div>
 
+                {effectiveDriverPhone && (
+                  <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-emerald-950 tabular-nums">
+                      <Phone className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
+                      <span>
+                        {t.rideFlow.driverPhoneLabel}: {effectiveDriverPhone}
+                      </span>
+                    </div>
+                    <a
+                      href={`tel:${effectiveDriverPhone}`}
+                      className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold whitespace-nowrap"
+                    >
+                      <Phone className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{t.rideFlow.callNowBtn}</span>
+                    </a>
+                  </div>
+                )}
+
                 {trip.notes && (
                   <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-700 leading-relaxed">
                     “{trip.notes}”
@@ -847,130 +727,217 @@ export function RideDetailsBookingView({
               </div>
             </div>
 
-            {/* Right Sticky BlaBlaCar Booking Summary Card */}
+            {/* Right Sticky Easy 1-Step Booking Panel */}
             <aside className="lg:col-span-5 lg:sticky lg:top-24 rounded-2xl bg-white border border-slate-200 shadow-sm p-6 space-y-5">
-              <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-100">
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-slate-500 tabular-nums">
-                    {formattedDate} · {trip.departureTime}
-                  </p>
-                  <p className="font-display text-lg font-bold text-slate-900 truncate">
-                    {pickupPoint} → {dropoffPoint}
-                  </p>
+              <form
+                onSubmit={(e) => void handleConfirmBooking(e, trip)}
+                className="space-y-5"
+              >
+                <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-100">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-500 tabular-nums">
+                      {formattedDate} · {trip.departureTime}
+                    </p>
+                    <p className="font-display text-lg font-bold text-slate-900 truncate">
+                      {pickupPoint} → {dropoffPoint}
+                    </p>
+                  </div>
+                  <div className="text-right tabular-nums shrink-0">
+                    <p className="font-display text-2xl font-bold text-slate-900">
+                      NPR {trip.contributionPerSeatNpr}
+                    </p>
+                    <p className="text-[11px] text-slate-500">{t.hero.farePerSeatLabel}</p>
+                  </div>
                 </div>
-                <div className="text-right tabular-nums shrink-0">
-                  <p className="font-display text-2xl font-bold text-slate-900">
-                    NPR {trip.contributionPerSeatNpr}
-                  </p>
-                  <p className="text-[11px] text-slate-500">{t.hero.farePerSeatLabel}</p>
-                </div>
-              </div>
 
-              {/* Seat Stepper (- / +) like BlaBlaCar */}
-              <div className="flex items-center justify-between gap-4 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                <div>
-                  <p className="text-xs font-bold text-slate-800">
-                    {t.hero.seatsToRequestLabel}
-                  </p>
-                  <p className="text-[11px] text-slate-500 tabular-nums">
-                    {trip.remainingSeats} {t.hero.seatsLeftLabel}
-                  </p>
-                </div>
-                <div className="inline-flex items-center gap-3">
-                  <button
-                    type="button"
-                    aria-label="Decrease seats"
-                    disabled={seatsToRequest <= 1}
-                    onClick={() => setSeatsToRequest((n) => Math.max(1, n - 1))}
-                    className="w-9 h-9 rounded-full border border-slate-300 bg-white text-slate-800 flex items-center justify-center hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
-                  >
-                    <Minus className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                  <span className="font-display text-lg font-bold text-slate-900 tabular-nums w-6 text-center">
-                    {seatsToRequest}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label="Increase seats"
-                    disabled={seatsToRequest >= maxRequestableSeats}
-                    onClick={() =>
-                      setSeatsToRequest((n) => Math.min(maxRequestableSeats, n + 1))
-                    }
-                    className="w-9 h-9 rounded-full border border-slate-300 bg-white text-slate-800 flex items-center justify-center hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
+                {effectiveDriverPhone && (
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-slate-700">
+                      {t.rideFlow.driverPhoneLabel}
+                    </span>
+                    <a
+                      href={`tel:${effectiveDriverPhone}`}
+                      className="inline-flex items-center gap-1.5 font-bold text-emerald-800 hover:underline tabular-nums"
+                    >
+                      <Phone className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+                      <span>{effectiveDriverPhone}</span>
+                    </a>
+                  </div>
+                )}
 
-              {/* Live Price Breakdown */}
-              <div className="space-y-2 text-sm tabular-nums">
-                <div className="flex items-center justify-between text-slate-600">
-                  <span>
-                    {seatsToRequest} × NPR {trip.contributionPerSeatNpr}
-                  </span>
-                  <span className="font-semibold text-slate-900">
-                    NPR {totalSeatFare}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-slate-600">
-                  <span>{t.rideFlow.priceBreakdownFee}</span>
-                  <span>
-                    {financials.platformFeeNpr > 0
-                      ? `NPR ${financials.platformFeeNpr}`
-                      : t.rideFlow.freePromoLabel}
-                  </span>
-                </div>
-                <div className="pt-3 border-t border-slate-200 flex items-center justify-between font-bold text-slate-900">
-                  <span>{t.rideFlow.priceBreakdownTotal}</span>
-                  <span className="font-display text-xl text-red-700">
-                    NPR {totalSeatFare}
-                  </span>
-                </div>
-              </div>
+                {isAlreadyBooked ? (
+                  <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-3">
+                    <div className="flex items-center gap-2 text-emerald-900 font-bold text-sm">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
+                      <span>{t.rideFlow.alreadyBookedNoticeTitle}</span>
+                    </div>
+                    <p className="text-xs text-emerald-900 leading-relaxed">
+                      {t.rideFlow.alreadyBookedNoticeBody}
+                    </p>
+                    {onGoToMyRides && (
+                      <button
+                        type="button"
+                        onClick={onGoToMyRides}
+                        className="w-full h-11 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                      >
+                        <MessageSquare className="w-4 h-4" aria-hidden="true" />
+                        <span>{t.rideFlow.viewBookingBtn}</span>
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    {/* Seat Stepper (- / +) */}
+                    <div className="flex items-center justify-between gap-4 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                      <div>
+                        <p className="text-xs font-bold text-slate-800">
+                          {t.hero.seatsToRequestLabel}
+                        </p>
+                        <p className="text-[11px] text-slate-500 tabular-nums">
+                          {trip.remainingSeats} {t.hero.seatsLeftLabel}
+                        </p>
+                      </div>
+                      <div className="inline-flex items-center gap-3">
+                        <button
+                          type="button"
+                          aria-label="Decrease seats"
+                          disabled={seatsToRequest <= 1}
+                          onClick={() => setSeatsToRequest((n) => Math.max(1, n - 1))}
+                          className="w-9 h-9 rounded-full border border-slate-300 bg-white text-slate-800 flex items-center justify-center hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                        >
+                          <Minus className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                        <span className="font-display text-lg font-bold text-slate-900 tabular-nums w-6 text-center">
+                          {seatsToRequest}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label="Increase seats"
+                          disabled={seatsToRequest >= maxRequestableSeats}
+                          onClick={() =>
+                            setSeatsToRequest((n) => Math.min(maxRequestableSeats, n + 1))
+                          }
+                          className="w-9 h-9 rounded-full border border-slate-300 bg-white text-slate-800 flex items-center justify-center hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                        >
+                          <Plus className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
 
-              {submitError && (
-                <p role="alert" className="text-xs font-medium text-red-700">
-                  {submitError}
+                    {/* Short Message to Driver right on the booking card */}
+                    {user && !needsProfileOnboarding && !isOwnTrip && (
+                      <div className="space-y-2">
+                        <label
+                          htmlFor="quick-driver-note"
+                          className="block text-xs font-bold text-slate-800"
+                        >
+                          {t.rideFlow.messageDriverHeading}
+                        </label>
+                        <textarea
+                          id="quick-driver-note"
+                          rows={2}
+                          maxLength={240}
+                          value={notesToDriver}
+                          onChange={(e) => setNotesToDriver(e.target.value)}
+                          placeholder={t.rideFlow.messageDriverPlaceholder}
+                          className="w-full p-3 text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-red-600/20 focus:border-red-600"
+                        />
+                        <div className="flex flex-wrap gap-1.5">
+                          {[t.rideFlow.quickMsg1, t.rideFlow.quickMsg2, t.rideFlow.quickMsg3].map(
+                            (msg) => (
+                              <button
+                                key={msg}
+                                type="button"
+                                onClick={() =>
+                                  setNotesToDriver((prev) =>
+                                    prev.trim() ? `${prev.trim()} ${msg}` : msg,
+                                  )
+                                }
+                                className="px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+                              >
+                                + {msg}
+                              </button>
+                            ),
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Live Price Breakdown */}
+                    <div className="space-y-2 text-sm tabular-nums">
+                      <div className="flex items-center justify-between text-slate-600">
+                        <span>
+                          {seatsToRequest} × NPR {trip.contributionPerSeatNpr}
+                        </span>
+                        <span className="font-semibold text-slate-900">
+                          NPR {totalSeatFare}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-slate-600">
+                        <span>{t.rideFlow.priceBreakdownFee}</span>
+                        <span>
+                          {financials.platformFeeNpr > 0
+                            ? `NPR ${financials.platformFeeNpr}`
+                            : t.rideFlow.freePromoLabel}
+                        </span>
+                      </div>
+                      <div className="pt-3 border-t border-slate-200 flex items-center justify-between font-bold text-slate-900">
+                        <span>{t.rideFlow.priceBreakdownTotal}</span>
+                        <span className="font-display text-xl text-red-700">
+                          NPR {totalSeatFare}
+                        </span>
+                      </div>
+                    </div>
+
+                    {submitError && (
+                      <p role="alert" className="text-xs font-medium text-red-700">
+                        {submitError}
+                      </p>
+                    )}
+
+                    {/* Primary Action */}
+                    {!user ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenSignIn?.()}
+                        className="w-full h-12 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold transition-colors cursor-pointer"
+                      >
+                        {t.hero.signInToBookNotice}
+                      </button>
+                    ) : needsProfileOnboarding ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenSignIn?.()}
+                        className="w-full h-12 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold transition-colors cursor-pointer"
+                      >
+                        {t.onboarding.title}
+                      </button>
+                    ) : isOwnTrip ? (
+                      <div className="p-3.5 rounded-xl bg-slate-100 text-center text-xs font-semibold text-slate-600">
+                        {t.hero.ownTripNotice}
+                      </div>
+                    ) : (
+                      <button
+                        type="submit"
+                        disabled={submitting}
+                        className="w-full h-12 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-sm disabled:opacity-60 cursor-pointer"
+                      >
+                        <span>
+                          {submitting
+                            ? t.rideFlow.submittingBookBtn
+                            : t.rideFlow.confirmBookBtn}
+                        </span>
+                        <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                    )}
+                  </>
+                )}
+
+                <p className="text-[11px] text-slate-500 leading-relaxed flex items-start gap-2">
+                  <MapPin className="w-3.5 h-3.5 text-red-700 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>{t.rideFlow.paymentHowItWorks}</span>
                 </p>
-              )}
-
-              {/* Primary Action */}
-              {!user ? (
-                <button
-                  type="button"
-                  onClick={() => onOpenSignIn?.()}
-                  className="w-full h-12 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold transition-colors cursor-pointer"
-                >
-                  {t.hero.signInToBookNotice}
-                </button>
-              ) : needsProfileOnboarding ? (
-                <button
-                  type="button"
-                  onClick={() => onOpenSignIn?.()}
-                  className="w-full h-12 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold transition-colors cursor-pointer"
-                >
-                  {t.onboarding.title}
-                </button>
-              ) : isOwnTrip ? (
-                <div className="p-3.5 rounded-xl bg-slate-100 text-center text-xs font-semibold text-slate-600">
-                  {t.hero.ownTripNotice}
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleContinueToCheckout}
-                  className="w-full h-12 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-sm cursor-pointer"
-                >
-                  <span>{t.rideFlow.continueToBookBtn}</span>
-                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
-                </button>
-              )}
-
-              <p className="text-[11px] text-slate-500 leading-relaxed flex items-start gap-2">
-                <MapPin className="w-3.5 h-3.5 text-red-700 shrink-0 mt-0.5" aria-hidden="true" />
-                <span>{t.rideFlow.paymentHowItWorks}</span>
-              </p>
+              </form>
             </aside>
           </div>
         )}

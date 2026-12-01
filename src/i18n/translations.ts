@@ -576,6 +576,11 @@ export interface TranslationDictionary {
     licenceDateOrderError: string;
     photoTitle: string;
     photoSubtitle: string;
+    takePhotoBtn: string;
+    uploadFilePhotoBtn: string;
+    cameraCaptureBtn: string;
+    cameraCancelBtn: string;
+    cameraPermissionError: string;
     createProfileBtn: string;
   };
   profileDrawer: {
@@ -729,6 +734,16 @@ export interface TranslationDictionary {
     driverRequestsTab: string;
     upcomingTab: string;
     pastTab: string;
+    alreadyBookedBadge: string;
+    viewBookingBtn: string;
+    alreadyBookedNoticeTitle: string;
+    alreadyBookedNoticeBody: string;
+    driverPhoneLabel: string;
+    passengerPhoneLabel: string;
+    callNowBtn: string;
+    reachedDestinationBtn: string;
+    incomingForTripsHeading: string;
+    noIncomingForTrips: string;
   };
   footer: {
     tagline: string;
@@ -1391,8 +1406,13 @@ export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
       missingEmergencyError: 'Please provide an emergency contact name and valid Nepal phone number.',
       licenceTitle: 'Driver Licence Details & Photo',
       licenceDateOrderError: 'Licence expiry date must be after the issued date.',
-      photoTitle: 'Upload Your Profile Photo',
-      photoSubtitle: 'Add a clear face photo. Once uploaded, click Create Profile to open KHĀLI BUS.',
+      photoTitle: 'Add Your Profile Photo',
+      photoSubtitle: 'Take a live photo with your camera or upload one from your device to unlock KHĀLI BUS.',
+      takePhotoBtn: 'Take Live Photo',
+      uploadFilePhotoBtn: 'Upload Photo',
+      cameraCaptureBtn: 'Capture Photo',
+      cameraCancelBtn: 'Cancel Camera',
+      cameraPermissionError: 'Camera access was not available. You can upload a clear photo from your device instead.',
       createProfileBtn: 'Create Profile & Open App',
     },
     profileDrawer: {
@@ -1546,6 +1566,16 @@ export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
       driverRequestsTab: 'Driver Ride Requests',
       upcomingTab: 'Upcoming & Active',
       pastTab: 'Past & Cancelled',
+      alreadyBookedBadge: 'Already Booked',
+      viewBookingBtn: 'View Booking',
+      alreadyBookedNoticeTitle: 'You already booked this ride',
+      alreadyBookedNoticeBody: 'Check your seat status, driver phone number, and pickup chat inside My Rides.',
+      driverPhoneLabel: 'Driver Phone',
+      passengerPhoneLabel: 'Passenger Phone',
+      callNowBtn: 'Call',
+      reachedDestinationBtn: 'Reached Destination · Complete Ride',
+      incomingForTripsHeading: 'Passengers Who Booked Your Trips',
+      noIncomingForTrips: 'No passenger bookings on your trips yet. New requests appear here right away.',
     },
     footer: {
       tagline: 'खाली सिटलाई आम्दानीमा बदलौँ! · Share empty seats across Nepal.',
@@ -2209,7 +2239,12 @@ export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
       licenceTitle: 'चालक लाइसेन्स विवरण र फोटो',
       licenceDateOrderError: 'लाइसेन्स सकिने मिति लिएको मितिभन्दा पछिको हुनुपर्छ।',
       photoTitle: 'प्रोफाइल फोटो राख्नुहोस्',
-      photoSubtitle: 'आफ्नो स्पष्ट अनुहार देखिने फोटो अपलोड गरी प्रोफाइल बनाउनुहोस्, अनि बल्ल एप खुल्नेछ।',
+      photoSubtitle: 'अहिले नै क्यामेराबाट फोटो खिच्नुहोस् वा ग्यालरीबाट फोटो अपलोड गरी एप खोल्नुहोस्।',
+      takePhotoBtn: 'फोटो खिच्नुहोस्',
+      uploadFilePhotoBtn: 'फोटो अपलोड गर्नुहोस्',
+      cameraCaptureBtn: 'फोटो क्लिक गर्नुहोस्',
+      cameraCancelBtn: 'क्यामेरा बन्द गर्नुहोस्',
+      cameraPermissionError: 'क्यामेरा खुल्न सकेन। कृपया ग्यालरीबाट स्पष्ट फोटो अपलोड गर्नुहोस्।',
       createProfileBtn: 'प्रोफाइल बनाउनुहोस् र एप खोल्नुहोस्',
     },
     profileDrawer: {
@@ -2363,6 +2398,16 @@ export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
       driverRequestsTab: 'चालक सिट अनुरोध',
       upcomingTab: 'सक्रिय र आउँदा यात्रा',
       pastTab: 'पूरा भएका र रद्द',
+      alreadyBookedBadge: 'बुक भइसक्यो',
+      viewBookingBtn: 'बुकिङ हेर्नुहोस्',
+      alreadyBookedNoticeTitle: 'तपाईंले यो यात्रा पहिल्यै बुक गरिसक्नुभएको छ',
+      alreadyBookedNoticeBody: 'मेरा यात्रा भित्र गएर बुकिङ अवस्था, चालकको फोन नम्बर र च्याट हेर्न सक्नुहुन्छ।',
+      driverPhoneLabel: 'चालकको फोन',
+      passengerPhoneLabel: 'यात्रुको फोन',
+      callNowBtn: 'फोन गर्नुहोस्',
+      reachedDestinationBtn: 'गन्तव्यमा पुग्यो · यात्रा पूरा गर्नुहोस्',
+      incomingForTripsHeading: 'तपाईंको गाडीमा बुक गर्ने यात्रुहरू',
+      noIncomingForTrips: 'हालसम्म कुनै यात्रुले बुक गरेका छैनन्। बुकिङ आउनासाथ यहाँ देखिनेछ।',
     },
     footer: {
       tagline: 'खाली सिटलाई आम्दानीमा बदलौँ! · नेपालभरि सजिलो यात्रा साझेदारी।',

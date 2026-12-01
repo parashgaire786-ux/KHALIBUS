@@ -520,6 +520,8 @@ service cloud.firestore {
         'paymentStatus',
         'paymentMethod',
         'paymentReference',
+        'driverPhone',
+        'passengerPhone',
         'arrivedSafely',
         'ratingStars',
         'ratingComment',
@@ -546,9 +548,34 @@ service cloud.firestore {
       && data.paymentStatus in ['pending_phase7_payment', 'direct_cash_agreed', 'gateway_initiated', 'settled_verified']
       && (!('paymentMethod' in data) || data.paymentMethod in ['direct_cash', 'esewa', 'khalti', 'connectips'])
       && (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 128))
+      && (!('driverPhone' in data) || (data.driverPhone is string && data.driverPhone.size() >= 10 && data.driverPhone.size() <= 16 && data.driverPhone.matches('^(\\+977)?9[678][0-9]{8}$')))
+      && (!('passengerPhone' in data) || (data.passengerPhone is string && data.passengerPhone.size() >= 10 && data.passengerPhone.size() <= 16 && data.passengerPhone.matches('^(\\+977)?9[678][0-9]{8}$')))
       && (!('arrivedSafely' in data) || data.arrivedSafely is bool)
       && (!('ratingStars' in data) || (data.ratingStars is int && data.ratingStars >= 1 && data.ratingStars <= 5))
       && (!('ratingComment' in data) || (data.ratingComment is string && data.ratingComment.size() <= 240))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidTripContact(data, tripId) {
+      return data.keys().hasAll([
+        'tripId',
+        'driverUid',
+        'driverPhone',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'tripId',
+        'driverUid',
+        'driverPhone',
+        'createdAt',
+        'updatedAt'
+      ])
+      && isValidId(data.tripId) && data.tripId == tripId
+      && isValidId(data.driverUid)
+      && data.driverPhone is string && data.driverPhone.size() >= 10 && data.driverPhone.size() <= 16
+      && data.driverPhone.matches('^(\\+977)?9[678][0-9]{8}$')
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
     }
@@ -1162,6 +1189,38 @@ service cloud.firestore {
             && getAfter(/databases/$(database)/documents/bookings/$(incoming().lastBookingId)).data.status == 'cancelled_by_passenger'
             && incoming().remainingSeats == existing().remainingSeats + get(/databases/$(database)/documents/bookings/$(incoming().lastBookingId)).data.seatsRequested
             && incoming().status in ['open', 'full', 'in_progress']
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // Verified Trip Contact Phone Numbers (Readable by verified users viewing a ride; never listed publicly)
+    match /tripContacts/{tripId} {
+      allow get: if isValidId(tripId) && isVerifiedUser();
+      allow list: if isBootstrapAdmin();
+
+      allow create: if isValidId(tripId)
+        && isVerifiedUser()
+        && isValidTripContact(incoming(), tripId)
+        && incoming().driverUid == request.auth.uid
+        && existsAfter(/databases/$(database)/documents/trips/$(tripId))
+        && getAfter(/databases/$(database)/documents/trips/$(tripId)).data.driverUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(tripId)
+        && isVerifiedUser()
+        && isValidTripContact(incoming(), tripId)
+        && incoming().tripId == existing().tripId
+        && incoming().driverUid == existing().driverUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().driverUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['driverPhone', 'updatedAt'])
           )
         );
 

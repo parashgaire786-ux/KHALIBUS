@@ -1,13 +1,18 @@
 import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
-import { Award, Camera, Car, CheckCircle2, Plus } from 'lucide-react';
+import { Award, Camera, Car, CheckCircle2, MessageSquare, Phone, Plus, Users } from 'lucide-react';
 import { NEPAL_CORRIDORS } from '../../constants/rfpData';
 import { SEED_VEHICLE_CATEGORIES } from '../../constants/vehicleCatalogSeed';
 import { useAuth } from '../../contexts/AuthContext';
 import { useVehicleCatalog } from '../../contexts/VehicleCatalogContext';
 import { useLanguage } from '../../i18n/LanguageContext';
+import {
+  completeBooking,
+  confirmBookingRequest,
+  rejectBookingRequest,
+} from '../../services/bookingService';
 import { postDriverTrip, updateDriverTripStatus } from '../../services/tripService';
 import { registerDriverVehicle } from '../../services/vehicleCatalogService';
-import type { TripStatus, TripType, VehicleDoc } from '../../types/domain';
+import type { BookingDoc, TripStatus, TripType, VehicleDoc } from '../../types/domain';
 import {
   compressImageFileToDataUrl,
   isValidImageDataUrl,
@@ -32,10 +37,22 @@ export function DriverTripsTab() {
     driverProfile,
     driverVehicles,
     driverTrips,
+    driverBookings,
     monetizationSettings,
     refreshProfiles,
   } = useAuth();
   const { categories, brands, models, fuelTypes } = useVehicleCatalog();
+
+  const bookingsByTripId = useMemo(() => {
+    const grouped: Record<string, BookingDoc[]> = {};
+    for (const b of driverBookings) {
+      if (!grouped[b.tripId]) {
+        grouped[b.tripId] = [];
+      }
+      grouped[b.tripId].push(b);
+    }
+    return grouped;
+  }, [driverBookings]);
   const licenceEval = useMemo(
     () => evaluateLicenceExpiry(driverProfile?.licenceExpiry),
     [driverProfile?.licenceExpiry],
@@ -79,6 +96,7 @@ export function DriverTripsTab() {
 
   const [submitting, setSubmitting] = useState(false);
   const [updatingTripId, setUpdatingTripId] = useState<string | null>(null);
+  const [busyBookingId, setBusyBookingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
@@ -265,6 +283,7 @@ export function DriverTripsTab() {
       await postDriverTrip({
         driverUid: user.uid,
         driverDisplayName: displayLabel,
+        driverPhone: userAccount?.mobileNumber,
         driverPhotoDataUrl: userAccount?.profilePhotoDataUrl,
         driverVerificationStatus: driverProfile?.verificationStatus,
         isFeatured,
@@ -328,6 +347,26 @@ export function DriverTripsTab() {
       });
     } finally {
       setUpdatingTripId(null);
+    }
+  };
+
+  const handleBookingDecision = async (
+    bookingId: string,
+    fn: () => Promise<void>,
+  ) => {
+    setFeedback(null);
+    setBusyBookingId(bookingId);
+    try {
+      await fn();
+      await refreshProfiles();
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message:
+          err instanceof Error ? err.message : 'Unable to update booking.',
+      });
+    } finally {
+      setBusyBookingId(null);
     }
   };
 
@@ -858,96 +897,222 @@ export function DriverTripsTab() {
             {driverTrips.map((trip) => {
               const isActionable =
                 trip.status !== 'completed' && trip.status !== 'cancelled';
+              const tripBookings = (bookingsByTripId[trip.id] ?? []).filter(
+                (b) =>
+                  b.status === 'requested' ||
+                  b.status === 'confirmed' ||
+                  b.status === 'completed',
+              );
+              const driverName =
+                userAccount?.fullName?.trim() ||
+                user?.displayName?.trim() ||
+                trip.driverDisplayName;
+
               return (
-                <div
-                  key={trip.id}
-                  className="p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4"
-                >
-                  <div className="flex items-start gap-3.5 min-w-0">
-                    {trip.vehiclePhotoDataUrl && (
-                      <img
-                        src={trip.vehiclePhotoDataUrl}
-                        alt={`${trip.vehicleLabel}${
-                          trip.vehicleRegistrationNumber
-                            ? ` (${trip.vehicleRegistrationNumber})`
-                            : ''
-                        } — ${trip.origin} → ${trip.destination}`}
-                        loading="lazy"
-                        decoding="async"
-                        className="w-20 h-14 rounded-lg object-cover border border-slate-200 shrink-0"
-                      />
-                    )}
-                    <div className="space-y-1.5 min-w-0">
-                      <p className="text-sm font-semibold text-slate-900">
-                        {trip.origin} → {trip.destination}
-                      </p>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600 tabular-nums">
-                        <span className="font-semibold text-red-700">
-                          {trip.tripType === 'return_trip'
-                            ? t.driverTrips.typeReturn
-                            : t.driverTrips.typeOutbound}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>
-                          {trip.departureDate} {trip.departureTime}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>
-                          {trip.remainingSeats}/{trip.availableSeats}{' '}
-                          {t.driverTrips.seatsTotalUnit}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>NPR {trip.contributionPerSeatNpr}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-semibold text-slate-800">
-                          {getStatusLabel(trip.status)}
-                        </span>
-                        {trip.isFeatured && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span className="inline-flex items-center gap-1 font-semibold text-amber-700">
-                              <Award className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                              <span>{language === 'ne' ? 'शीर्ष यात्रा' : 'Priority'}</span>
-                            </span>
-                          </>
-                        )}
+                <div key={trip.id} className="p-4 space-y-3">
+                  <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                    <div className="flex items-start gap-3.5 min-w-0">
+                      {trip.vehiclePhotoDataUrl && (
+                        <img
+                          src={trip.vehiclePhotoDataUrl}
+                          alt={`${trip.vehicleLabel}${
+                            trip.vehicleRegistrationNumber
+                              ? ` (${trip.vehicleRegistrationNumber})`
+                              : ''
+                          } — ${trip.origin} → ${trip.destination}`}
+                          loading="lazy"
+                          decoding="async"
+                          className="w-20 h-14 rounded-lg object-cover border border-slate-200 shrink-0"
+                        />
+                      )}
+                      <div className="space-y-1.5 min-w-0">
+                        <p className="text-sm font-semibold text-slate-900">
+                          {trip.origin} → {trip.destination}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600 tabular-nums">
+                          <span className="font-semibold text-red-700">
+                            {trip.tripType === 'return_trip'
+                              ? t.driverTrips.typeReturn
+                              : t.driverTrips.typeOutbound}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {trip.departureDate} {trip.departureTime}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {trip.remainingSeats}/{trip.availableSeats}{' '}
+                            {t.driverTrips.seatsTotalUnit}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>NPR {trip.contributionPerSeatNpr}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-semibold text-slate-800">
+                            {getStatusLabel(trip.status)}
+                          </span>
+                          {trip.isFeatured && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="inline-flex items-center gap-1 font-semibold text-amber-700">
+                                <Award className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                <span>{language === 'ne' ? 'शीर्ष यात्रा' : 'Priority'}</span>
+                              </span>
+                            </>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-500">
+                          {trip.vehicleLabel}
+                          {trip.vehicleRegistrationNumber
+                            ? ` · ${t.driverTrips.numberPlateBadgeLabel}: ${trip.vehicleRegistrationNumber}`
+                            : ''}
+                          {trip.waypoints.length > 0
+                            ? ` · ${t.hero.waypointsLabel}: ${trip.waypoints.join(' → ')}`
+                            : ''}
+                        </p>
                       </div>
-                      <p className="text-xs text-slate-500">
-                        {trip.vehicleLabel}
-                        {trip.vehicleRegistrationNumber
-                          ? ` · ${t.driverTrips.numberPlateBadgeLabel}: ${trip.vehicleRegistrationNumber}`
-                          : ''}
-                        {trip.waypoints.length > 0
-                          ? ` · ${t.hero.waypointsLabel}: ${trip.waypoints.join(' → ')}`
-                          : ''}
-                      </p>
                     </div>
+
+                    {isActionable && (
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={updatingTripId === trip.id}
+                          onClick={() =>
+                            void handleStatusUpdate(trip.id, 'completed')
+                          }
+                          className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          {t.driverTrips.markCompletedBtn}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={updatingTripId === trip.id}
+                          onClick={() =>
+                            void handleStatusUpdate(trip.id, 'cancelled')
+                          }
+                          className="px-3.5 py-2 text-xs font-semibold text-red-700 bg-white border border-red-200 rounded-lg hover:bg-red-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          {t.driverTrips.cancelTripBtn}
+                        </button>
+                      </div>
+                    )}
                   </div>
 
-                  {isActionable && (
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        disabled={updatingTripId === trip.id}
-                        onClick={() =>
-                          void handleStatusUpdate(trip.id, 'completed')
-                        }
-                        className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        {t.driverTrips.markCompletedBtn}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={updatingTripId === trip.id}
-                        onClick={() =>
-                          void handleStatusUpdate(trip.id, 'cancelled')
-                        }
-                        className="px-3.5 py-2 text-xs font-semibold text-red-700 bg-white border border-red-200 rounded-lg hover:bg-red-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        {t.driverTrips.cancelTripBtn}
-                      </button>
+                  {/* Easy Driver Incoming Passenger Bookings for This Trip */}
+                  <div className="rounded-xl bg-white border border-slate-200 p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-xs font-bold text-slate-800">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Users className="w-3.5 h-3.5 text-red-700" aria-hidden="true" />
+                        <span>{t.rideFlow.incomingForTripsHeading}</span>
+                      </span>
+                      <span className="text-slate-500 tabular-nums">
+                        {tripBookings.length}
+                      </span>
                     </div>
-                  )}
+
+                    {tripBookings.length === 0 ? (
+                      <p className="text-xs text-slate-500">
+                        {t.rideFlow.noIncomingForTrips}
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {tripBookings.map((b) => (
+                          <div
+                            key={b.id}
+                            className="p-3 rounded-lg bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+                          >
+                            <div className="space-y-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-2 text-xs">
+                                <span className="font-bold text-slate-900">
+                                  {b.passengerDisplayName}
+                                </span>
+                                <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-semibold text-slate-700">
+                                  {b.status === 'requested'
+                                    ? t.bookings.statusRequested
+                                    : b.status === 'confirmed'
+                                      ? t.bookings.statusConfirmed
+                                      : t.bookings.statusCompleted}
+                                </span>
+                                <span className="tabular-nums text-slate-600">
+                                  {b.seatsRequested} {t.bookings.seatsLabel} · NPR{' '}
+                                  {b.totalContributionNpr}
+                                </span>
+                                {b.passengerPhone && (
+                                  <a
+                                    href={`tel:${b.passengerPhone}`}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold tabular-nums hover:bg-emerald-100"
+                                  >
+                                    <Phone className="w-3 h-3" aria-hidden="true" />
+                                    <span>{b.passengerPhone}</span>
+                                  </a>
+                                )}
+                              </div>
+                              <p className="text-xs text-slate-600">
+                                {b.pickupPoint} → {b.dropoffPoint}
+                              </p>
+                              {b.passengerNotes && (
+                                <p className="text-xs text-slate-700 flex items-start gap-1.5">
+                                  <MessageSquare className="w-3.5 h-3.5 text-red-600 shrink-0 mt-0.5" aria-hidden="true" />
+                                  <span>“{b.passengerNotes}”</span>
+                                </p>
+                              )}
+                            </div>
+
+                            {user && (
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                {b.status === 'requested' && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        busyBookingId === b.id ||
+                                        trip.status !== 'open' ||
+                                        trip.remainingSeats < b.seatsRequested
+                                      }
+                                      onClick={() =>
+                                        void handleBookingDecision(b.id, () =>
+                                          confirmBookingRequest(b, user.uid, driverName),
+                                        )
+                                      }
+                                      className="px-3 h-9 text-xs font-bold text-white bg-red-600 rounded-lg hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+                                    >
+                                      {t.bookings.confirmBtn}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={busyBookingId === b.id}
+                                      onClick={() =>
+                                        void handleBookingDecision(b.id, () =>
+                                          rejectBookingRequest(b, user.uid, driverName),
+                                        )
+                                      }
+                                      className="px-3 h-9 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                                    >
+                                      {t.bookings.rejectBtn}
+                                    </button>
+                                  </>
+                                )}
+                                {b.status === 'confirmed' && (
+                                  <button
+                                    type="button"
+                                    disabled={busyBookingId === b.id}
+                                    onClick={() =>
+                                      void handleBookingDecision(b.id, () =>
+                                        completeBooking(b, user.uid, driverName),
+                                      )
+                                    }
+                                    className="px-3 h-9 text-xs font-bold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+                                  >
+                                    {t.rideFlow.reachedDestinationBtn}
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               );
             })}

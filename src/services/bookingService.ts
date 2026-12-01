@@ -1,6 +1,8 @@
 import {
   collection,
   doc,
+  getDoc,
+  getDocs,
   onSnapshot,
   query,
   runTransaction,
@@ -21,6 +23,7 @@ import type {
   PlatformMonetizationDoc,
   TripDoc,
 } from '../types/domain';
+import { isValidNepalMobile, normalizeNepalMobile } from './profileService';
 import { calculateBookingFinancials } from '../utils/monetizationAndExpiry';
 import { getBookingMessagesRoleField } from '../utils/bookingMessageQuery';
 import { getTimestampMillis } from '../utils/timestamp';
@@ -63,6 +66,8 @@ export interface CreateBookingInput {
   trip: TripDoc;
   passengerUid: string;
   passengerDisplayName: string;
+  passengerPhone?: string;
+  driverPhone?: string;
   pickupPoint: string;
   dropoffPoint: string;
   seatsRequested: number;
@@ -95,6 +100,10 @@ export async function createBookingRequest(input: CreateBookingInput): Promise<s
   const cleanPassengerName = toSafeDisplayName(input.passengerDisplayName, 'Passenger');
   const cleanDriverName = toSafeDisplayName(trip.driverDisplayName, 'Driver');
   const cleanNotes = (input.passengerNotes ?? '').trim().slice(0, 240);
+  const cleanPassengerPhone = normalizeNepalMobile(input.passengerPhone ?? '');
+  const cleanDriverPhone = normalizeNepalMobile(input.driverPhone ?? '');
+  const hasPassengerPhone = isValidNepalMobile(cleanPassengerPhone);
+  const hasDriverPhone = isValidNepalMobile(cleanDriverPhone);
 
   const bookingId = crypto.randomUUID();
   const notifId = crypto.randomUUID();
@@ -117,8 +126,10 @@ export async function createBookingRequest(input: CreateBookingInput): Promise<s
       tripId: trip.id,
       driverUid: trip.driverUid,
       driverDisplayName: cleanDriverName,
+      ...(hasDriverPhone ? { driverPhone: cleanDriverPhone } : {}),
       passengerUid: input.passengerUid,
       passengerDisplayName: cleanPassengerName,
+      ...(hasPassengerPhone ? { passengerPhone: cleanPassengerPhone } : {}),
       pickupPoint: cleanPickup,
       dropoffPoint: cleanDropoff,
       seatsRequested: seats,
@@ -469,11 +480,43 @@ export async function completeBooking(
     booking.driverDisplayName || 'Driver',
   );
   try {
+    const [tripBookingsSnap, tripSnap] = await Promise.all([
+      getDocs(
+        query(
+          collection(db, 'bookings'),
+          where('driverUid', '==', driverUid),
+          where('tripId', '==', booking.tripId),
+        ),
+      ),
+      getDoc(doc(db, 'trips', booking.tripId)),
+    ]);
+
+    const hasOtherActiveBookings = tripBookingsSnap.docs.some((snap) => {
+      if (snap.id === booking.id) return false;
+      const other = snap.data() as BookingDoc;
+      return other.status === 'requested' || other.status === 'confirmed';
+    });
+
+    const tripStatus = tripSnap.exists()
+      ? (tripSnap.data() as TripDoc).status
+      : undefined;
+    const shouldCompleteTrip =
+      !hasOtherActiveBookings &&
+      tripSnap.exists() &&
+      tripStatus !== 'completed' &&
+      tripStatus !== 'cancelled';
+
     const batch = writeBatch(db);
     batch.update(doc(db, 'bookings', booking.id), {
       status: 'completed',
       updatedAt: serverTimestamp(),
     });
+    if (shouldCompleteTrip) {
+      batch.update(doc(db, 'trips', booking.tripId), {
+        status: 'completed',
+        updatedAt: serverTimestamp(),
+      });
+    }
     batch.set(doc(db, 'notifications', notifId), {
       id: notifId,
       recipientUid: booking.passengerUid,

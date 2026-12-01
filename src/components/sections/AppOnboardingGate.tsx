@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   ArrowLeft,
-  Calendar,
   Camera,
   Car,
   CheckCircle2,
@@ -10,7 +9,9 @@ import {
   MapPin,
   ShieldCheck,
   Smartphone,
+  Upload,
   User,
+  X,
 } from 'lucide-react';
 import { APP_CONFIG } from '../../config/app.config';
 import {
@@ -21,11 +22,13 @@ import {
 import { useAuth } from '../../contexts/AuthContext';
 import { useLanguage } from '../../i18n/LanguageContext';
 import {
+  fetchOtpStatus,
   OtpSetupRequiredError,
   requestPreviewTestOtp,
   sendRealMobileOtp,
   verifyMobileOtpCode,
   type OtpDeliveryMethod,
+  type OtpStatusResult,
 } from '../../services/otpService';
 import { maskNepalPhone, toNepalE164 } from '../../utils/phoneFormat';
 import {
@@ -45,7 +48,7 @@ import { AddressDropdownInput } from '../common/AddressDropdownInput';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import type { PublicSeoPath } from '../../seo/seoRoutes';
 
-type OnboardingStep = 'login' | 'dob' | 'otp' | 'details' | 'licence' | 'photo';
+type OnboardingStep = 'login' | 'otp' | 'details' | 'licence' | 'photo';
 
 export function AppOnboardingGate({
   forceDriverUpgrade = false,
@@ -73,7 +76,7 @@ export function AppOnboardingGate({
   const [step, setStep] = useState<OnboardingStep>(() => {
     if (!user) return 'login';
     if (forceDriverUpgrade && userAccount) return 'licence';
-    return 'dob';
+    return 'otp';
   });
 
   // Form states prefilled from any saved userAccount/driverProfile
@@ -95,6 +98,8 @@ export function AppOnboardingGate({
     undefined,
   );
   const [otpSetupHelpMsg, setOtpSetupHelpMsg] = useState<string | null>(null);
+  const [otpStatus, setOtpStatus] = useState<OtpStatusResult | null>(null);
+  const [otpCooldown, setOtpCooldown] = useState(0);
   const [verifiedMobile, setVerifiedMobile] = useState<string>(() =>
     userAccount?.mobileVerificationStatus === 'otp_verified' &&
     userAccount.mobileNumber
@@ -153,8 +158,51 @@ export function AppOnboardingGate({
 
   const [uploadingLicence, setUploadingLicence] = useState(false);
   const [uploadingProfile, setUploadingProfile] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraStarting, setCameraStarting] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const stopCameraStream = () => {
+    if (cameraStreamRef.current) {
+      cameraStreamRef.current.getTracks().forEach((track) => track.stop());
+      cameraStreamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setCameraOpen(false);
+    setCameraStarting(false);
+  };
+
+  useEffect(() => {
+    return () => {
+      stopCameraStream();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (step !== 'photo') {
+      stopCameraStream();
+    }
+  }, [step]);
+
+  useEffect(() => {
+    void fetchOtpStatus().then((status) => {
+      if (status) setOtpStatus(status);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (otpCooldown <= 0) return;
+    const timer = window.setTimeout(() => {
+      setOtpCooldown((c) => Math.max(0, c - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [otpCooldown]);
 
   useEffect(() => {
     if (!user) {
@@ -165,7 +213,7 @@ export function AppOnboardingGate({
       if (forceDriverUpgrade && userAccount) {
         setStep('licence');
       } else {
-        setStep('dob');
+        setStep('otp');
       }
     }
   }, [user, forceDriverUpgrade, userAccount, step]);
@@ -266,12 +314,11 @@ export function AppOnboardingGate({
     Boolean(normalizedMobile) && verifiedMobile === normalizedMobile;
 
   const stepsOrder: OnboardingStep[] = isDriverRole
-    ? ['login', 'dob', 'otp', 'details', 'licence', 'photo']
-    : ['login', 'dob', 'otp', 'details', 'photo'];
+    ? ['login', 'otp', 'details', 'licence', 'photo']
+    : ['login', 'otp', 'details', 'photo'];
 
   const stepLabels: Record<OnboardingStep, string> = {
     login: t.onboarding.stepLogin,
-    dob: t.onboarding.stepDob,
     otp: t.onboarding.stepOtp,
     details: t.onboarding.stepDetails,
     licence: t.onboarding.stepLicence,
@@ -280,19 +327,8 @@ export function AppOnboardingGate({
 
   const currentStepIndex = Math.max(0, stepsOrder.indexOf(step));
 
-  const handleDobSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    const age = calculateAgeFromDob(dateOfBirth);
-    if (age === null || age < 16 || age > 100) {
-      setErrorMsg(t.onboarding.dobValidationError);
-      return;
-    }
-    setStep('otp');
-  };
-
   const handleRequestOtp = async () => {
-    if (!user) return;
+    if (!user || otpCooldown > 0) return;
     setErrorMsg(null);
     setOtpSetupHelpMsg(null);
     if (!isValidNepalMobile(mobileNumber)) {
@@ -312,6 +348,7 @@ export function AppOnboardingGate({
       setOtpChallengeToken(res.challengeToken);
       setPreviewOtpCode(null);
       setOtpCode('');
+      setOtpCooldown(30);
     } catch (err) {
       if (err instanceof OtpSetupRequiredError) {
         setOtpSetupHelpMsg(err.message);
@@ -409,7 +446,8 @@ export function AppOnboardingGate({
       return;
     }
     const age = calculateAgeFromDob(dateOfBirth);
-    if ((accountType === 'driver' || accountType === 'both') && (age === null || age < 18)) {
+    const minAge = accountType === 'driver' || accountType === 'both' ? 18 : 16;
+    if (age === null || age < minAge || age > 100) {
       setErrorMsg(t.onboarding.dobValidationError);
       return;
     }
@@ -485,6 +523,7 @@ export function AppOnboardingGate({
   const handleProfilePhotoChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    stopCameraStream();
     setErrorMsg(null);
     setUploadingProfile(true);
     try {
@@ -500,7 +539,55 @@ export function AppOnboardingGate({
       );
     } finally {
       setUploadingProfile(false);
+      e.target.value = '';
     }
+  };
+
+  const handleOpenLiveCamera = async () => {
+    setErrorMsg(null);
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+      cameraInputRef.current?.click();
+      return;
+    }
+    setCameraStarting(true);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 640 } },
+        audio: false,
+      });
+      cameraStreamRef.current = stream;
+      setCameraOpen(true);
+      window.setTimeout(() => {
+        if (videoRef.current && cameraStreamRef.current) {
+          videoRef.current.srcObject = cameraStreamRef.current;
+          void videoRef.current.play().catch(() => {});
+        }
+      }, 40);
+    } catch {
+      setErrorMsg(t.onboarding.cameraPermissionError);
+      stopCameraStream();
+    } finally {
+      setCameraStarting(false);
+    }
+  };
+
+  const handleCaptureCameraFrame = () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) return;
+    const size = Math.min(video.videoWidth, video.videoHeight);
+    const sx = Math.max(0, Math.floor((video.videoWidth - size) / 2));
+    const sy = Math.max(0, Math.floor((video.videoHeight - size) / 2));
+    const canvas = document.createElement('canvas');
+    canvas.width = 360;
+    canvas.height = 360;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(video, sx, sy, size, size, 0, 0, 360, 360);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.84);
+    if (isValidImageDataUrl(dataUrl)) {
+      setProfilePhotoDataUrl(dataUrl);
+    }
+    stopCameraStream();
   };
 
   const handleFinalSubmit = async (e: FormEvent) => {
@@ -632,46 +719,55 @@ export function AppOnboardingGate({
           </div>
         </div>
 
-        {/* eSewa-style Step Progress Strip */}
-        <nav aria-label="Onboarding steps" className="bg-white rounded-2xl border border-slate-200 p-4">
-          <ol className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-            {stepsOrder.map((stepId, idx) => {
-              const isDone = idx < currentStepIndex;
-              const isCurrent = idx === currentStepIndex;
-              return (
-                <li
-                  key={stepId}
-                  className={`flex flex-col items-center text-center gap-1 p-1.5 rounded-lg ${
-                    isCurrent ? 'bg-red-50/70' : ''
-                  }`}
-                >
-                  <span
-                    className={`w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center ${
-                      isDone
-                        ? 'bg-emerald-700 text-white'
-                        : isCurrent
-                          ? 'bg-red-700 text-white'
-                          : 'bg-slate-100 text-slate-500'
+        {/* eSewa-style Step Progress Strip — hidden on initial login-only screen */}
+        {step !== 'login' && (
+          <nav
+            aria-label="Onboarding steps"
+            className="bg-white rounded-2xl border border-slate-200 p-4"
+          >
+            <ol
+              className={`grid gap-2 ${
+                isDriverRole ? 'grid-cols-3 sm:grid-cols-5' : 'grid-cols-2 sm:grid-cols-4'
+              }`}
+            >
+              {stepsOrder.map((stepId, idx) => {
+                const isDone = idx < currentStepIndex;
+                const isCurrent = idx === currentStepIndex;
+                return (
+                  <li
+                    key={stepId}
+                    className={`flex flex-col items-center text-center gap-1 p-1.5 rounded-lg ${
+                      isCurrent ? 'bg-red-50/70' : ''
                     }`}
                   >
-                    {isDone ? '✓' : idx + 1}
-                  </span>
-                  <span
-                    className={`text-[11px] font-semibold leading-tight ${
-                      isCurrent
-                        ? 'text-red-800'
-                        : isDone
-                          ? 'text-emerald-800'
-                          : 'text-slate-500'
-                    }`}
-                  >
-                    {stepLabels[stepId]}
-                  </span>
-                </li>
-              );
-            })}
-          </ol>
-        </nav>
+                    <span
+                      className={`w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center ${
+                        isDone
+                          ? 'bg-emerald-700 text-white'
+                          : isCurrent
+                            ? 'bg-red-700 text-white'
+                            : 'bg-slate-100 text-slate-500'
+                      }`}
+                    >
+                      {isDone ? '✓' : idx + 1}
+                    </span>
+                    <span
+                      className={`text-[11px] font-semibold leading-tight ${
+                        isCurrent
+                          ? 'text-red-800'
+                          : isDone
+                            ? 'text-emerald-800'
+                            : 'text-slate-500'
+                      }`}
+                    >
+                      {stepLabels[stepId]}
+                    </span>
+                  </li>
+                );
+              })}
+            </ol>
+          </nav>
+        )}
 
         {/* Main Card */}
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 sm:p-8 space-y-6">
@@ -684,26 +780,28 @@ export function AppOnboardingGate({
             </div>
           )}
 
-          {/* STEP 1: GMAIL / FACEBOOK VERIFIED LOGIN */}
+          {/* STEP 1: CLEAN LOGIN-FIRST SCREEN */}
           {step === 'login' && (
-            <div className="space-y-6">
-              <div className="space-y-2 text-center">
-                <div className="w-12 h-12 rounded-2xl bg-red-50 text-red-700 flex items-center justify-center mx-auto">
-                  <ShieldCheck className="w-6 h-6" aria-hidden="true" />
+            <div className="py-3 sm:py-5 space-y-7">
+              <div className="space-y-3 text-center">
+                <div className="w-14 h-14 rounded-2xl bg-red-50 border border-red-100 text-red-700 flex items-center justify-center mx-auto shadow-xs">
+                  <ShieldCheck className="w-7 h-7" aria-hidden="true" />
                 </div>
-                <h1 className="font-display text-2xl font-bold text-slate-900">
-                  {t.onboarding.welcomeTitle}
-                </h1>
-                <p className="text-sm text-slate-600 leading-relaxed max-w-md mx-auto">
-                  {t.onboarding.welcomeSubtitle}
-                </p>
+                <div className="space-y-2">
+                  <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-950">
+                    {t.onboarding.welcomeTitle}
+                  </h1>
+                  <p className="text-sm sm:text-base text-slate-600 leading-relaxed max-w-md mx-auto">
+                    {t.onboarding.welcomeSubtitle}
+                  </p>
+                </div>
               </div>
 
-              <div className="space-y-3 max-w-md mx-auto">
+              <div className="space-y-3 max-w-sm mx-auto">
                 <button
                   type="button"
                   onClick={() => void signInWithGoogle()}
-                  className="w-full h-12 px-5 flex items-center justify-center gap-3 text-sm font-semibold text-white bg-red-700 rounded-xl hover:bg-red-800 transition-colors cursor-pointer"
+                  className="w-full h-12 px-5 flex items-center justify-center gap-3 text-sm font-bold text-white bg-red-700 rounded-xl hover:bg-red-800 shadow-xs transition-colors cursor-pointer"
                 >
                   <span>{t.account.signInGoogleBtn}</span>
                 </button>
@@ -711,7 +809,7 @@ export function AppOnboardingGate({
                 <button
                   type="button"
                   onClick={() => void signInWithFacebook()}
-                  className="w-full h-12 px-5 flex items-center justify-center gap-3 text-sm font-semibold text-white bg-slate-900 rounded-xl hover:bg-slate-800 transition-colors cursor-pointer"
+                  className="w-full h-12 px-5 flex items-center justify-center gap-3 text-sm font-bold text-white bg-slate-900 rounded-xl hover:bg-slate-800 shadow-xs transition-colors cursor-pointer"
                 >
                   <span>{t.account.signInFacebookBtn}</span>
                 </button>
@@ -737,51 +835,6 @@ export function AppOnboardingGate({
                 </div>
               )}
             </div>
-          )}
-
-          {/* STEP 2: DATE OF BIRTH (Enter advances to Mobile OTP) */}
-          {step === 'dob' && user && (
-            <form onSubmit={handleDobSubmit} className="space-y-6">
-              <div className="space-y-1.5">
-                <div className="inline-flex items-center gap-2 text-red-700 text-xs font-semibold">
-                  <Calendar className="w-4 h-4" aria-hidden="true" />
-                  <span>{user.email || user.displayName}</span>
-                </div>
-                <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900">
-                  {t.onboarding.dobTitle}
-                </h1>
-                <p className="text-sm text-slate-600">
-                  {t.onboarding.dobSubtitle}
-                </p>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="gate-dob"
-                  className="block text-xs font-semibold text-slate-700 mb-1.5"
-                >
-                  {t.account.dateOfBirthLabel} *
-                </label>
-                <input
-                  id="gate-dob"
-                  type="date"
-                  required
-                  autoFocus
-                  value={dateOfBirth}
-                  onChange={(e) => setDateOfBirth(e.target.value)}
-                  className="w-full h-12 px-4 text-sm bg-white border border-slate-300 rounded-xl text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-red-700/20 focus:border-red-700"
-                />
-              </div>
-
-              <div className="flex items-center justify-end">
-                <button
-                  type="submit"
-                  className="px-6 h-11 text-sm font-semibold text-white bg-red-700 rounded-xl hover:bg-red-800 transition-colors cursor-pointer"
-                >
-                  {t.onboarding.nextBtn}
-                </button>
-              </div>
-            </form>
           )}
 
           {/* STEP 3: MOBILE NUMBER & OTP VERIFICATION */}
@@ -826,17 +879,27 @@ export function AppOnboardingGate({
 
                   <button
                     type="button"
-                    disabled={otpSending}
+                    disabled={otpSending || otpCooldown > 0}
                     onClick={() => void handleRequestOtp()}
-                    className="h-12 px-5 text-xs sm:text-sm font-semibold text-slate-900 bg-slate-100 border border-slate-300 rounded-xl hover:bg-slate-200 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                    className="h-12 px-5 text-xs sm:text-sm font-semibold text-slate-900 bg-slate-100 border border-slate-300 rounded-xl hover:bg-slate-200 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer tabular-nums"
                   >
                     {otpSending
                       ? '...'
-                      : otpSentToMobile === normalizedMobile
-                        ? t.onboarding.resendOtpBtn
-                        : t.onboarding.sendOtpBtn}
+                      : otpCooldown > 0
+                        ? `${otpSentToMobile === normalizedMobile ? t.onboarding.resendOtpBtn : t.onboarding.sendOtpBtn} (${otpCooldown}s)`
+                        : otpSentToMobile === normalizedMobile
+                          ? t.onboarding.resendOtpBtn
+                          : t.onboarding.sendOtpBtn}
                   </button>
                 </div>
+
+                {otpStatus && !otpStatus.smsGatewayConfigured && !otpSetupHelpMsg && (
+                  <p className="text-xs text-slate-500">
+                    {language === 'ne'
+                      ? 'तपाईंको मोबाइल नम्बरमा सिधै SMS OTP पठाइनेछ।'
+                      : 'Verification code will be delivered to your Nepal mobile number.'}
+                  </p>
+                )}
 
                 {isCurrentMobileVerified && (
                   <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-900 flex items-center gap-2">
@@ -912,19 +975,7 @@ export function AppOnboardingGate({
                 )}
               </div>
 
-              <div className="flex items-center justify-between gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setErrorMsg(null);
-                    setStep('dob');
-                  }}
-                  className="inline-flex items-center gap-1.5 px-4 h-11 text-xs sm:text-sm font-semibold text-slate-700 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 cursor-pointer"
-                >
-                  <ArrowLeft className="w-4 h-4" />
-                  <span>{t.onboarding.backBtn}</span>
-                </button>
-
+              <div className="flex items-center justify-end gap-3 pt-2">
                 <button
                   type="submit"
                   disabled={otpVerifying}
@@ -1012,24 +1063,43 @@ export function AppOnboardingGate({
                 </div>
               </div>
 
-              {/* Full Name */}
-              <div>
-                <label
-                  htmlFor="gate-fullname"
-                  className="block text-xs font-semibold text-slate-700 mb-1.5"
-                >
-                  {t.account.fullNameLabel} *
-                </label>
-                <input
-                  id="gate-fullname"
-                  type="text"
-                  required
-                  minLength={2}
-                  maxLength={100}
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  className="w-full h-11 px-3 text-sm bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-red-700/20 focus:border-red-700"
-                />
+              {/* Full Name & Date of Birth (eSewa-style KYC grid) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label
+                    htmlFor="gate-fullname"
+                    className="block text-xs font-semibold text-slate-700 mb-1.5"
+                  >
+                    {t.account.fullNameLabel} *
+                  </label>
+                  <input
+                    id="gate-fullname"
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={100}
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    className="w-full h-11 px-3 text-sm bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-red-700/20 focus:border-red-700"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="gate-dob"
+                    className="block text-xs font-semibold text-slate-700 mb-1.5"
+                  >
+                    {t.account.dateOfBirthLabel} *
+                  </label>
+                  <input
+                    id="gate-dob"
+                    type="date"
+                    required
+                    value={dateOfBirth}
+                    onChange={(e) => setDateOfBirth(e.target.value)}
+                    className="w-full h-11 px-3 text-sm bg-white border border-slate-300 rounded-xl text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-red-700/20 focus:border-red-700"
+                  />
+                </div>
               </div>
 
               {/* Full Address Section */}
@@ -1392,7 +1462,7 @@ export function AppOnboardingGate({
             </form>
           )}
 
-          {/* STEP 6: MANDATORY PROFILE PHOTO & CREATE PROFILE -> OPEN APP */}
+          {/* STEP 5: MANDATORY PROFILE PHOTO (LIVE CAMERA OR UPLOAD) -> OPEN APP */}
           {step === 'photo' && user && (
             <form onSubmit={(e) => void handleFinalSubmit(e)} className="space-y-6">
               <div className="space-y-1.5 text-center">
@@ -1405,32 +1475,81 @@ export function AppOnboardingGate({
               </div>
 
               <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col items-center gap-4 text-center">
-                <div className="w-28 h-28 rounded-full bg-white border-2 border-slate-300 overflow-hidden flex items-center justify-center">
-                  {profilePhotoDataUrl ? (
-                    <img
-                      src={profilePhotoDataUrl}
-                      alt="Uploaded profile portrait preview"
-                      decoding="async"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <Camera className="w-8 h-8 text-slate-400" aria-hidden="true" />
-                  )}
-                </div>
+                {cameraOpen ? (
+                  <div className="w-full max-w-xs space-y-3">
+                    <div className="aspect-square w-full rounded-2xl overflow-hidden bg-slate-900 border-2 border-red-600 relative">
+                      <video
+                        ref={videoRef}
+                        autoPlay
+                        playsInline
+                        muted
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                    <div className="flex items-center justify-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={handleCaptureCameraFrame}
+                        className="inline-flex items-center gap-2 px-5 h-11 text-xs sm:text-sm font-bold text-white bg-red-700 rounded-xl hover:bg-red-800 cursor-pointer"
+                      >
+                        <Camera className="w-4 h-4" aria-hidden="true" />
+                        <span>{t.onboarding.cameraCaptureBtn}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={stopCameraStream}
+                        className="inline-flex items-center gap-1.5 px-4 h-11 text-xs sm:text-sm font-semibold text-slate-700 bg-white border border-slate-300 rounded-xl hover:bg-slate-100 cursor-pointer"
+                      >
+                        <X className="w-4 h-4" aria-hidden="true" />
+                        <span>{t.onboarding.cameraCancelBtn}</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="w-28 h-28 rounded-full bg-white border-2 border-slate-300 overflow-hidden flex items-center justify-center">
+                      {profilePhotoDataUrl ? (
+                        <img
+                          src={profilePhotoDataUrl}
+                          alt="Uploaded profile portrait preview"
+                          decoding="async"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <Camera className="w-8 h-8 text-slate-400" aria-hidden="true" />
+                      )}
+                    </div>
 
-                <label
-                  htmlFor="gate-profile-photo"
-                  className="inline-flex items-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-semibold text-slate-900 bg-white border border-slate-300 rounded-xl hover:bg-slate-100 cursor-pointer"
-                >
-                  <Camera className="w-4 h-4 text-red-700" aria-hidden="true" />
-                  <span>
-                    {uploadingProfile
-                      ? '...'
-                      : profilePhotoDataUrl
-                        ? t.onboarding.changePhotoBtn
-                        : t.onboarding.uploadPhotoBtn}
-                  </span>
-                </label>
+                    <div className="flex flex-wrap items-center justify-center gap-3">
+                      <button
+                        type="button"
+                        disabled={cameraStarting || uploadingProfile}
+                        onClick={() => void handleOpenLiveCamera()}
+                        className="inline-flex items-center gap-2 px-5 h-11 text-xs sm:text-sm font-semibold text-white bg-slate-900 rounded-xl hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
+                      >
+                        <Camera className="w-4 h-4" aria-hidden="true" />
+                        <span>
+                          {cameraStarting ? '...' : t.onboarding.takePhotoBtn}
+                        </span>
+                      </button>
+
+                      <label
+                        htmlFor="gate-profile-photo"
+                        className="inline-flex items-center gap-2 px-5 h-11 text-xs sm:text-sm font-semibold text-slate-900 bg-white border border-slate-300 rounded-xl hover:bg-slate-100 cursor-pointer"
+                      >
+                        <Upload className="w-4 h-4 text-red-700" aria-hidden="true" />
+                        <span>
+                          {uploadingProfile
+                            ? '...'
+                            : profilePhotoDataUrl
+                              ? t.onboarding.changePhotoBtn
+                              : t.onboarding.uploadFilePhotoBtn}
+                        </span>
+                      </label>
+                    </div>
+                  </>
+                )}
+
                 <input
                   id="gate-profile-photo"
                   type="file"
@@ -1438,7 +1557,15 @@ export function AppOnboardingGate({
                   onChange={(e) => void handleProfilePhotoChange(e)}
                   className="sr-only"
                 />
-                {profilePhotoDataUrl && (
+                <input
+                  ref={cameraInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="user"
+                  onChange={(e) => void handleProfilePhotoChange(e)}
+                  className="sr-only"
+                />
+                {profilePhotoDataUrl && !cameraOpen && (
                   <p className="text-xs font-semibold text-emerald-700">
                     {t.onboarding.photoReadyLabel}
                   </p>

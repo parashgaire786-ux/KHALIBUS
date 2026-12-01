@@ -4,6 +4,7 @@ import {
   CreditCard,
   MapPin,
   MessageSquare,
+  Phone,
   Send,
   ShieldAlert,
   Star,
@@ -566,15 +567,33 @@ export function BookingsTab({
                   </div>
                 </div>
 
-                {/* Counterparty, Notes & Fee Summary */}
-                <div className="pt-3 border-t border-slate-100 space-y-1.5 text-xs text-slate-600">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                {/* Counterparty, Phone, Notes & Fee Summary */}
+                <div className="pt-3 border-t border-slate-100 space-y-2 text-xs text-slate-600">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
                     <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
                       <UserCheck className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
                       {isPassengerView
                         ? `${t.bookings.driverNameLabel}: ${b.driverDisplayName}`
                         : b.passengerDisplayName}
                     </span>
+                    {isPassengerView && b.driverPhone && (
+                      <a
+                        href={`tel:${b.driverPhone}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold tabular-nums hover:bg-emerald-100"
+                      >
+                        <Phone className="w-3 h-3" aria-hidden="true" />
+                        <span>{b.driverPhone}</span>
+                      </a>
+                    )}
+                    {!isPassengerView && b.passengerPhone && (
+                      <a
+                        href={`tel:${b.passengerPhone}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold tabular-nums hover:bg-emerald-100"
+                      >
+                        <Phone className="w-3 h-3" aria-hidden="true" />
+                        <span>{b.passengerPhone}</span>
+                      </a>
+                    )}
                     <span aria-hidden="true">·</span>
                     <span className="tabular-nums font-medium">
                       {getPaymentStatusText(b.paymentStatus, b.status)}
@@ -595,8 +614,9 @@ export function BookingsTab({
                   </div>
 
                   {b.passengerNotes && (
-                    <p className="mt-1 px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 italic">
-                      “{b.passengerNotes}”
+                    <p className="mt-1 px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 flex items-start gap-2">
+                      <MessageSquare className="w-3.5 h-3.5 text-red-600 shrink-0 mt-0.5" aria-hidden="true" />
+                      <span>“{b.passengerNotes}”</span>
                     </p>
                   )}
                 </div>
@@ -723,7 +743,7 @@ export function BookingsTab({
                             }
                             className="px-4 h-10 text-xs font-bold text-white bg-emerald-700 rounded-xl hover:bg-emerald-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                           >
-                            {t.bookings.completeBookingBtn}
+                            {t.rideFlow.reachedDestinationBtn}
                           </button>
                           <button
                             type="button"

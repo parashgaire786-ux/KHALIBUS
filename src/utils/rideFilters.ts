@@ -1,6 +1,8 @@
 import type {
+  BookingDoc,
   DriverPublicStatsDoc,
   MatchedTripResult,
+  TripDoc,
 } from '../types/domain';
 
 export type RideSortOption =
@@ -182,4 +184,44 @@ export function estimateArrivalTime(
   const mm = String(totalMins % 60).padStart(2, '0');
   return `~${hh}:${mm}`;
 }
+
+const BOOKING_PRIORITY: Readonly<Record<BookingDoc['status'], number>> = {
+  confirmed: 5,
+  requested: 4,
+  completed: 3,
+  cancelled_by_driver: 2,
+  cancelled_by_passenger: 1,
+  rejected: 1,
+};
+
+export function getUserBookingMapByTripId(
+  bookings: readonly BookingDoc[],
+): Record<string, BookingDoc> {
+  const result: Record<string, BookingDoc> = {};
+  for (const booking of bookings) {
+    const existing = result[booking.tripId];
+    if (
+      !existing ||
+      BOOKING_PRIORITY[booking.status] > BOOKING_PRIORITY[existing.status]
+    ) {
+      result[booking.tripId] = booking;
+    }
+  }
+  return result;
+}
+
+export function isTripVisibleInLatestFeed(
+  trip: Pick<TripDoc, 'id' | 'status'>,
+  userBookingByTripId: Readonly<Record<string, BookingDoc | undefined>>,
+): boolean {
+  if (trip.status === 'completed' || trip.status === 'cancelled') {
+    return false;
+  }
+  const existingBooking = userBookingByTripId[trip.id];
+  if (existingBooking?.status === 'completed') {
+    return false;
+  }
+  return true;
+}
+
 

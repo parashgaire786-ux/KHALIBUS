@@ -243,6 +243,23 @@ export function PublishTripView({
               </div>
             )}
 
+            {pendingRequestsCount > 0 && driverTab !== 'requests' && (
+              <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-950 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <p className="text-xs sm:text-sm font-bold">
+                  {language === 'ne'
+                    ? `तपाईंको यात्राका लागि ${pendingRequestsCount} वटा नयाँ बुकिङ अनुरोध आएको छ।`
+                    : `You have ${pendingRequestsCount} incoming passenger booking request(s) waiting for confirmation.`}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setDriverTab('requests')}
+                  className="px-4 h-9 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
+                >
+                  {t.driverWorkspace.tabRequests} ({pendingRequestsCount})
+                </button>
+              </div>
+            )}
+
             <div className="px-4 py-3 rounded-xl bg-white border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700">
               <span className="font-medium">
                 {language === 'ne'

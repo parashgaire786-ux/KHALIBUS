@@ -142,8 +142,17 @@ export function AccountProfileSection({
   );
   const [otpSentToMobile, setOtpSentToMobile] = useState('');
   const [otpSetupHelpMsg, setOtpSetupHelpMsg] = useState<string | null>(null);
+  const [otpCooldown, setOtpCooldown] = useState(0);
   const [otpSending, setOtpSending] = useState(false);
   const [otpVerifying, setOtpVerifying] = useState(false);
+
+  useEffect(() => {
+    if (otpCooldown <= 0) return;
+    const timer = window.setTimeout(() => {
+      setOtpCooldown((c) => Math.max(0, c - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [otpCooldown]);
 
   // Account deletion modal states
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
@@ -300,7 +309,7 @@ export function AccountProfileSection({
     Boolean(normalizedCurrentMobile) && verifiedMobile === normalizedCurrentMobile;
 
   const handleRequestMobileOtp = async () => {
-    if (!user) return;
+    if (!user || otpCooldown > 0) return;
     setFeedback(null);
     setOtpSetupHelpMsg(null);
     if (!isValidNepalMobile(mobileNumber)) {
@@ -320,6 +329,7 @@ export function AccountProfileSection({
       setOtpChallengeToken(res.challengeToken);
       setOtpPreviewCode(null);
       setOtpInput('');
+      setOtpCooldown(30);
     } catch (err) {
       if (err instanceof OtpSetupRequiredError) {
         setOtpSetupHelpMsg(err.message);
@@ -963,11 +973,17 @@ export function AccountProfileSection({
                           ) : (
                             <button
                               type="button"
-                              disabled={otpSending}
+                              disabled={otpSending || otpCooldown > 0}
                               onClick={() => void handleRequestMobileOtp()}
-                              className="h-11 px-4 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+                              className="h-11 px-4 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer tabular-nums"
                             >
-                              {otpSending ? '...' : t.onboarding.sendOtpBtn}
+                              {otpSending
+                                ? '...'
+                                : otpCooldown > 0
+                                  ? `${t.onboarding.resendOtpBtn} (${otpCooldown}s)`
+                                  : otpSentToMobile === normalizedCurrentMobile
+                                    ? t.onboarding.resendOtpBtn
+                                    : t.onboarding.sendOtpBtn}
                             </button>
                           )}
                         </div>

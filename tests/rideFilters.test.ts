@@ -1,11 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { DriverPublicStatsDoc, MatchedTripResult, TripDoc } from '../src/types/domain';
+import type {
+  BookingDoc,
+  DriverPublicStatsDoc,
+  MatchedTripResult,
+  TripDoc,
+} from '../src/types/domain';
 import {
   countDepartureWindows,
   DEFAULT_RIDE_FILTER_STATE,
   estimateArrivalTime,
   filterAndSortMatchedTrips,
+  getUserBookingMapByTripId,
+  isTripVisibleInLatestFeed,
 } from '../src/utils/rideFilters';
 
 function makeTrip(overrides: Partial<TripDoc>): TripDoc {
@@ -39,6 +46,27 @@ function makeMatched(trip: TripDoc, score = 100): MatchedTripResult {
     matchKind: trip.tripType === 'return_trip' ? 'exact_return' : 'exact_outbound',
     matchedSegmentLabel: `${trip.origin} → ${trip.destination}`,
     score,
+  };
+}
+
+function makeBooking(overrides: Partial<BookingDoc>): BookingDoc {
+  return {
+    id: 'bk-1',
+    tripId: 'trip-1',
+    driverUid: 'drv-1',
+    driverDisplayName: 'Ram Thapa',
+    passengerUid: 'pax-1',
+    passengerDisplayName: 'Sita Sharma',
+    pickupPoint: 'Butwal',
+    dropoffPoint: 'Kathmandu',
+    seatsRequested: 1,
+    contributionPerSeatNpr: 900,
+    totalContributionNpr: 900,
+    tripSummary: 'Butwal → Kathmandu',
+    tripType: 'return_trip',
+    status: 'requested',
+    paymentStatus: 'direct_cash_agreed',
+    ...overrides,
   };
 }
 
@@ -114,4 +142,47 @@ test('estimateArrivalTime adds corridor duration to departure time cleanly', () 
   assert.equal(estimateArrivalTime('07:30', '6h 50m'), '~14:20');
   assert.equal(estimateArrivalTime('22:00', '3h 30m'), '~01:30');
   assert.equal(estimateArrivalTime('07:30', null), null);
+});
+
+test('getUserBookingMapByTripId prioritizes confirmed > requested > completed > cancelled', () => {
+  const map = getUserBookingMapByTripId([
+    makeBooking({ id: 'b-old', tripId: 't1', status: 'cancelled_by_passenger' }),
+    makeBooking({ id: 'b-req', tripId: 't1', status: 'requested' }),
+    makeBooking({ id: 'b-conf', tripId: 't1', status: 'confirmed' }),
+    makeBooking({ id: 'b-done', tripId: 't2', status: 'completed' }),
+    makeBooking({ id: 'b-rej', tripId: 't2', status: 'rejected' }),
+  ]);
+
+  assert.equal(map.t1?.id, 'b-conf');
+  assert.equal(map.t2?.id, 'b-done');
+});
+
+test('isTripVisibleInLatestFeed hides completed/cancelled trips and user-completed bookings while keeping active booked trips visible', () => {
+  const userMap = getUserBookingMapByTripId([
+    makeBooking({ id: 'b-req', tripId: 't-open-booked', status: 'requested' }),
+    makeBooking({ id: 'b-conf', tripId: 't-full-booked', status: 'confirmed' }),
+    makeBooking({ id: 'b-done', tripId: 't-user-done', status: 'completed' }),
+  ]);
+
+  assert.equal(isTripVisibleInLatestFeed(makeTrip({ id: 't-open', status: 'open' }), userMap), true);
+  assert.equal(
+    isTripVisibleInLatestFeed(makeTrip({ id: 't-open-booked', status: 'open' }), userMap),
+    true,
+  );
+  assert.equal(
+    isTripVisibleInLatestFeed(makeTrip({ id: 't-full-booked', status: 'full' }), userMap),
+    true,
+  );
+  assert.equal(
+    isTripVisibleInLatestFeed(makeTrip({ id: 't-user-done', status: 'open' }), userMap),
+    false,
+  );
+  assert.equal(
+    isTripVisibleInLatestFeed(makeTrip({ id: 't-done', status: 'completed' }), userMap),
+    false,
+  );
+  assert.equal(
+    isTripVisibleInLatestFeed(makeTrip({ id: 't-canc', status: 'cancelled' }), userMap),
+    false,
+  );
 });

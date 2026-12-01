@@ -37,6 +37,45 @@ function hashOtpChallenge(uid: string, mobileNumber: string, code: string): Buff
     .digest();
 }
 
+function buildStatelessChallengeToken(
+  uid: string,
+  mobileNumber: string,
+  code: string,
+  expiresAt: number,
+): string {
+  const sig = crypto
+    .createHmac('sha256', OTP_SECRET)
+    .update(`${uid}:${mobileNumber}:${code}:${expiresAt}`)
+    .digest('base64');
+  return `${expiresAt}.${sig}`;
+}
+
+function verifyStatelessChallengeToken(params: {
+  uid: string;
+  mobileNumber: string;
+  otp: string;
+  challengeToken: string;
+}): { ok: true } | { ok: false; error: string } {
+  if (!params.challengeToken.includes('.')) {
+    return { ok: false, error: 'No active OTP found. Please request a new OTP.' };
+  }
+  const [expiresStr, providedSig] = params.challengeToken.split('.');
+  const expiresAt = Number(expiresStr);
+  if (!Number.isFinite(expiresAt) || Date.now() > expiresAt) {
+    return { ok: false, error: 'OTP has expired. Please request a new OTP.' };
+  }
+  const expectedSig = crypto
+    .createHmac('sha256', OTP_SECRET)
+    .update(`${params.uid}:${params.mobileNumber}:${params.otp}:${expiresAt}`)
+    .digest('base64');
+  const a = Buffer.from(expectedSig, 'utf8');
+  const b = Buffer.from(providedSig ?? '', 'utf8');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return { ok: false, error: 'Incorrect OTP code. Please check and try again.' };
+  }
+  return { ok: true };
+}
+
 function maskMobileNumber(mobile: string): string {
   if (mobile.length < 6) return mobile;
   return `${mobile.slice(0, mobile.length - 4).replace(/\d(?=\d{2})/g, '*')}${mobile.slice(-4)}`;
@@ -148,10 +187,12 @@ async function createApp() {
     }
 
     const code = String(crypto.randomInt(100000, 1000000));
+    const expiresAt = now + 5 * 60 * 1000;
     const digest = hashOtpChallenge(uid, mobileNumber, code);
+    const challengeToken = buildStatelessChallengeToken(uid, mobileNumber, code, expiresAt);
     otpChallenges.set(challengeKey, {
       digest,
-      expiresAt: now + 5 * 60 * 1000,
+      expiresAt,
       attempts: 0,
       lastSentAt: now,
     });
@@ -173,12 +214,22 @@ async function createApp() {
             token: sparrowToken,
             from: sparrowFrom,
             to: localTenDigit,
-            text: `KHĀLI BUS verification OTP: ${code}. Valid for 5 minutes.`,
+            text: `KHALI BUS verification OTP: ${code}. Valid for 5 minutes.`,
           }),
         });
-        if (!smsRes.ok) {
+        const smsData = (await smsRes.json().catch(() => null)) as {
+          response_code?: number;
+          response?: string;
+        } | null;
+        if (
+          !smsRes.ok ||
+          (smsData?.response_code !== undefined && smsData.response_code !== 200)
+        ) {
+          otpChallenges.delete(challengeKey);
           res.status(502).json({
-            error: 'SMS gateway failed to send OTP. Please check mobile number and retry.',
+            error:
+              smsData?.response ||
+              'Sparrow SMS gateway failed to send OTP. Please check token/sender ID and mobile number.',
           });
           return;
         }
@@ -188,9 +239,11 @@ async function createApp() {
           provider: 'sparrow',
           maskedMobile: maskMobileNumber(mobileNumber),
           expiresInSeconds: 300,
+          challengeToken,
         });
         return;
       } catch {
+        otpChallenges.delete(challengeKey);
         res.status(502).json({ error: 'Unable to reach Sparrow SMS gateway right now.' });
         return;
       }
@@ -205,12 +258,24 @@ async function createApp() {
           body: JSON.stringify({
             auth_token: aakashToken,
             to: localTenDigit,
-            text: `KHĀLI BUS verification OTP: ${code}. Valid for 5 minutes.`,
+            text: `KHALI BUS verification OTP: ${code}. Valid for 5 minutes.`,
           }),
         });
-        if (!smsRes.ok) {
+        const smsData = (await smsRes.json().catch(() => null)) as {
+          error?: boolean;
+          message?: string;
+          response_code?: number;
+        } | null;
+        if (
+          !smsRes.ok ||
+          smsData?.error === true ||
+          (smsData?.response_code !== undefined && smsData.response_code !== 200)
+        ) {
+          otpChallenges.delete(challengeKey);
           res.status(502).json({
-            error: 'Aakash SMS gateway failed to send OTP. Please check mobile number and retry.',
+            error:
+              smsData?.message ||
+              'Aakash SMS gateway failed to send OTP. Please check token/balance and mobile number.',
           });
           return;
         }
@@ -220,9 +285,11 @@ async function createApp() {
           provider: 'aakash',
           maskedMobile: maskMobileNumber(mobileNumber),
           expiresInSeconds: 300,
+          challengeToken,
         });
         return;
       } catch {
+        otpChallenges.delete(challengeKey);
         res.status(502).json({ error: 'Unable to reach Aakash SMS gateway right now.' });
         return;
       }
@@ -235,6 +302,7 @@ async function createApp() {
         maskedMobile: maskMobileNumber(mobileNumber),
         expiresInSeconds: 300,
         previewOtp: code,
+        challengeToken,
       });
       return;
     }
@@ -250,10 +318,16 @@ async function createApp() {
   });
 
   app.post('/api/otp/verify', (req: Request, res: Response) => {
-    const body = req.body as { uid?: string; mobileNumber?: string; otp?: string };
+    const body = req.body as {
+      uid?: string;
+      mobileNumber?: string;
+      otp?: string;
+      challengeToken?: string;
+    };
     const uid = String(body.uid ?? '').trim();
     const mobileNumber = normalizeNepalMobile(String(body.mobileNumber ?? ''));
     const otp = String(body.otp ?? '').trim();
+    const challengeToken = String(body.challengeToken ?? '').trim();
 
     if (!UID_REGEX.test(uid) || !NEPAL_MOBILE_REGEX.test(mobileNumber)) {
       res.status(400).json({ error: 'Valid user and Nepal mobile number are required.' });
@@ -267,6 +341,20 @@ async function createApp() {
     const challengeKey = `${uid}:${mobileNumber}`;
     const record = otpChallenges.get(challengeKey);
     if (!record) {
+      if (challengeToken) {
+        const stateless = verifyStatelessChallengeToken({
+          uid,
+          mobileNumber,
+          otp,
+          challengeToken,
+        });
+        if (!stateless.ok) {
+          res.status(400).json({ error: stateless.error });
+          return;
+        }
+        res.json({ verified: true, mobileNumber });
+        return;
+      }
       res.status(400).json({ error: 'No active OTP found. Please request a new OTP.' });
       return;
     }

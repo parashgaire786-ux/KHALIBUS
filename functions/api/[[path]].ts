@@ -179,12 +179,23 @@ export async function onRequest(context: PagesContext): Promise<Response> {
             token: sparrowToken,
             from: sparrowFrom,
             to: localTenDigit,
-            text: `KHĀLI BUS verification OTP: ${code}. Valid for 5 minutes.`,
+            text: `KHALI BUS verification OTP: ${code}. Valid for 5 minutes.`,
           }),
         });
-        if (!smsRes.ok) {
+        const smsData = (await smsRes.json().catch(() => null)) as {
+          response_code?: number;
+          response?: string;
+        } | null;
+        if (
+          !smsRes.ok ||
+          (smsData?.response_code !== undefined && smsData.response_code !== 200)
+        ) {
           return json(
-            { error: 'SMS gateway failed to send OTP. Please check mobile number and retry.' },
+            {
+              error:
+                smsData?.response ||
+                'Sparrow SMS gateway failed to send OTP. Please check token/sender ID and mobile number.',
+            },
             502,
           );
         }
@@ -210,14 +221,24 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           body: JSON.stringify({
             auth_token: aakashToken,
             to: localTenDigit,
-            text: `KHĀLI BUS verification OTP: ${code}. Valid for 5 minutes.`,
+            text: `KHALI BUS verification OTP: ${code}. Valid for 5 minutes.`,
           }),
         });
-        if (!smsRes.ok) {
+        const smsData = (await smsRes.json().catch(() => null)) as {
+          error?: boolean;
+          message?: string;
+          response_code?: number;
+        } | null;
+        if (
+          !smsRes.ok ||
+          smsData?.error === true ||
+          (smsData?.response_code !== undefined && smsData.response_code !== 200)
+        ) {
           return json(
             {
               error:
-                'Aakash SMS gateway failed to send OTP. Please check mobile number and retry.',
+                smsData?.message ||
+                'Aakash SMS gateway failed to send OTP. Please check token/balance and mobile number.',
             },
             502,
           );

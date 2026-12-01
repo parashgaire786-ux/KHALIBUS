@@ -1,6 +1,7 @@
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   query,
   serverTimestamp,
@@ -16,6 +17,7 @@ import {
   normalizeLocationLabel,
   validateTripSeatLimit,
 } from '../lib/tripMatcher';
+import { isValidNepalMobile, normalizeNepalMobile } from './profileService';
 import type {
   BookingDoc,
   DriverVerificationStatus,
@@ -51,6 +53,7 @@ async function writeTripAuditLog(params: {
 export interface PostTripInput {
   driverUid: string;
   driverDisplayName: string;
+  driverPhone?: string;
   driverPhotoDataUrl?: string;
   driverVerificationStatus?: DriverVerificationStatus;
   isFeatured?: boolean;
@@ -159,6 +162,19 @@ export async function postDriverTrip(input: PostTripInput): Promise<string[]> {
       updatedAt: serverTimestamp(),
     });
 
+    const cleanDriverPhone = normalizeNepalMobile(input.driverPhone ?? '');
+    const hasValidDriverPhone = isValidNepalMobile(cleanDriverPhone);
+
+    if (hasValidDriverPhone) {
+      batch.set(doc(db, 'tripContacts', outboundId), {
+        tripId: outboundId,
+        driverUid: input.driverUid,
+        driverPhone: cleanDriverPhone,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
     if (returnId && input.returnDate && input.returnTime) {
       batch.set(doc(db, 'trips', returnId), {
         id: returnId,
@@ -191,6 +207,16 @@ export async function postDriverTrip(input: PostTripInput): Promise<string[]> {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+
+      if (hasValidDriverPhone) {
+        batch.set(doc(db, 'tripContacts', returnId), {
+          tripId: returnId,
+          driverUid: input.driverUid,
+          driverPhone: cleanDriverPhone,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
     }
 
     await batch.commit();
@@ -298,6 +324,22 @@ export async function updateDriverTripStatus(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function getTripContactPhone(
+  tripId: string,
+): Promise<string | null> {
+  if (!tripId) return null;
+  try {
+    const snap = await getDoc(doc(db, 'tripContacts', tripId));
+    if (!snap.exists()) return null;
+    const data = snap.data() as { driverPhone?: unknown };
+    return typeof data.driverPhone === 'string' && data.driverPhone.trim().length >= 10
+      ? data.driverPhone.trim()
+      : null;
+  } catch {
+    return null;
   }
 }
 
